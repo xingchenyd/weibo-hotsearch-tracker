@@ -26,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import openpyxl
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 BOARD_DIR = os.path.join(ROOT, 'dataset_boards', '六榜数据集')
 XLSX = os.path.join(BOARD_DIR, '图片下载对照表.xlsx')
 OUT_DIR = os.path.join(BOARD_DIR, '事件图')
