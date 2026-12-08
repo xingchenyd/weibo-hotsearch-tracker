@@ -27,7 +27,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 本脚本位于 scripts/fourdays/，仓库根要连退三级（2026-12-08 修正，
+# 原写法只退两级会指向 scripts/，导致找不到 data/multi_boards.db）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DB = os.path.join(ROOT, 'data', 'multi_boards.db')
 OUT = os.path.join(ROOT, 'dataset_boards', '六榜数据集')
 CST = timezone(timedelta(hours=8))
@@ -251,34 +253,65 @@ def main():
     plt.rcParams['axes.unicode_minus'] = False
     os.makedirs(OUT, exist_ok=True)
 
-    # 图1：热度 Top10 曲线（x 轴用**绝对时间**，因为各话题上榜时刻不同，
-    # 用"序号"会让时间轴错位——踩过这个坑）
+    # 图1：热度 Top10 曲线
+    # 横轴用「第 N 轮采样」等距排列，而不是绝对时间轴。原因：四天数据每天只有
+    # 16:00-22:00 共 13 轮（30 分钟一轮），段间空 18 小时，10-21 与 11-06 之间
+    # 空 15 天。若用绝对时间轴 + 1 小时刻度，52 轮会挤在 4 天里糊成黑块、
+    # 曲线被压成竖线、右侧留下大片空白（2026-12-08 修正）。
+    # 日与日之间的断档用竖直虚线 + 日期注记标出，不伪造时间连续性。
     top10 = [t for t in topics if (heat.get(t[0]) or [])][:10]
     if top10:
-        import matplotlib.dates as mdates
-        # 统一时间轴：话题下榜后没有样本，用 NaN 占位 → 折线自动断开，
-        # 不会把"下榜"和"后来复上榜"的点硬连起来造成跳变错觉。
+        from matplotlib.ticker import FuncFormatter
         all_ts = sorted({h[2] for hs in heat.values() for h in hs})
-        tmap = {ts: i for i, ts in enumerate(all_ts)}
-        axis_t = [datetime.strptime(ts, '%Y-%m-%d %H:%M:%S') for ts in all_ts]
-        fig, ax = plt.subplots(figsize=(13.5, 6.8))
-        for tid, word, board, *_r in top10:
-            ys = [float('nan')] * len(all_ts)
-            for h in heat[tid]:
-                ys[tmap[h[2]]] = (h[3] or 0)
-            ax.plot(axis_t, ys, marker='o', ms=3.8, lw=1.6,
-                    label=f'{word[:16]}（{board}）')
-        ax.xaxis.set_major_formatter(mdates.DateFormatter('%m-%d %H:%M'))
-        ax.xaxis.set_major_locator(mdates.HourLocator(interval=1))
-        plt.setp(ax.get_xticklabels(), rotation=55, ha='right', fontsize=8)
+        pos = {ts: i for i, ts in enumerate(all_ts)}
+        days = []
+        for i, ts in enumerate(all_ts):
+            d = ts[:10]
+            if not days or days[-1][0] != d:
+                days.append([d, i, i])
+            else:
+                days[-1][2] = i
+        colors = plt.rcParams['axes.prop_cycle'].by_key()['color']
+        fig, ax = plt.subplots(figsize=(13.5, 7.2))
+        ymax = 0
+        for k, (tid, word, board, *_r) in enumerate(top10):
+            pts = sorted({h[2]: (h[3] or 0) for h in heat[tid]}.items())
+            ax.plot([pos[t] for t, _n in pts], [n for _t, n in pts],
+                    marker='o', ms=4.0, lw=1.7,
+                    color=colors[k % len(colors)],
+                    label=f'{word[:14]}（{board}）')
+            ymax = max([ymax] + [n for _t, n in pts])
+        ax.set_xlim(-1, len(all_ts))
+        ax.set_ylim(0, ymax * 1.10)
+        for d, s, e in days[1:]:
+            ax.axvline(s - 0.5, color='#b0b0b0', ls='--', lw=1.0, zorder=0)
+        # 每轮都有刻度线，标签只给「日首 / 第 5 轮 / 第 9 轮」，间距 2 小时不碰撞
+        labs = []
+        for d, s, e in days:
+            for i in range(s, e + 1):
+                if i == s:
+                    labs.append(f'{d[5:]}\n{all_ts[i][11:16]}')
+                elif i in (s + 4, s + 8):
+                    labs.append(all_ts[i][11:16])
+                else:
+                    labs.append('')
+        ax.set_xticks(list(range(len(all_ts))))
+        ax.set_xticklabels(labs)
+        plt.setp(ax.get_xticklabels(), rotation=45, ha='right', fontsize=8.5)
+        for d, s, e in days:
+            ax.text((s + e) / 2, ymax * 1.02, f'{d}（{e - s + 1} 轮）',
+                    ha='center', va='bottom', fontsize=9, color='#444444')
+        ax.yaxis.set_major_formatter(
+            FuncFormatter(lambda v, _p: f'{v / 1e7:.1f}' if v else '0'))
         ax.set_xlabel('采样时刻（折线断开 = 该话题当时已下榜）')
-        ax.set_ylabel('热度值')
+        ax.set_ylabel('热度值（×10⁷）')
         ax.set_title('热度 Top10 话题 · 热度变化曲线（30 分钟一采样）')
-        ax.legend(fontsize=8.5, loc='upper right')
         ax.grid(alpha=0.3)
-        plt.tight_layout()
-        plt.savefig(fig_path('热度曲线_Top10.png'), dpi=130)
-        plt.close()
+        fig.legend(loc='lower center', ncol=5, fontsize=8.5, frameon=False,
+                   bbox_to_anchor=(0.5, 0.005))
+        fig.subplots_adjust(left=0.062, right=0.988, top=0.925, bottom=0.235)
+        fig.savefig(fig_path('热度曲线_Top10.png'), dpi=130)
+        plt.close(fig)
         print('✓ 热度曲线_Top10.png')
 
     # 图2：各榜对比
