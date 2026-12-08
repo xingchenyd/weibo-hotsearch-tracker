@@ -120,12 +120,20 @@ def main():
     cur = c.cursor()
 
     # ---------- 取话题主数据 ----------
-    topics = cur.execute("""
+    # 序号口径：优先用持久化的 topics.seq（2026-12-08 补回 11-06 试验轮误删话题时
+    # 引入）。旧 2,182 条保持原 peak_heat 降序的序号不变，补回话题追加 2183.. 号段，
+    # 以保证 5900 张图片名 `序号-张号`、`P{序号}`、`R{序号}` 引用全部不失效。
+    # 无 seq 列时回退到 peak_heat 降序。
+    has_seq = any(r[1] == 'seq' for r in cur.execute('PRAGMA table_info(topics)'))
+    order_by = ('ORDER BY COALESCE(t.seq, 100000000), t.peak_heat DESC'
+                if has_seq else 'ORDER BY t.peak_heat DESC')
+    topics = cur.execute(f"""
         SELECT t.topic_id, t.word, b.name AS board, t.category,
                t.first_seen_ts, t.last_seen_ts, t.onboard_count,
-               t.peak_heat, t.latest_heat, t.is_active
+               t.peak_heat, t.latest_heat, t.is_active,
+               {('t.seq' if has_seq else 'NULL')} AS seq
         FROM topics t JOIN boards b ON b.board_id = t.board_id
-        ORDER BY t.peak_heat DESC
+        {order_by}
     """).fetchall()
 
     posts = {r[0]: r for r in cur.execute("""
@@ -158,7 +166,8 @@ def main():
             '热度变化率', '采样点数', '评论数', '评论信息']
     w1 = [6, 26, 8, 12, 66, 16, 19, 19, 19, 12, 12, 12, 12, 11, 9, 8, 10]
     rows1 = []
-    for i, (tid, word, board, cat, fs, ls, obc, peak, latest, act) in enumerate(topics, 1):
+    for i, (tid, word, board, cat, fs, ls, obc, peak, latest, act, seq) in enumerate(topics):
+        seq = seq if seq is not None else i + 1
         p = posts.get(tid)
         sg = segs.get(tid) or []
         ob_ts = sg[0][2] if sg else fs
@@ -175,18 +184,20 @@ def main():
         rate = ''
         if first_h and last_h and first_h > 0:
             rate = f'{(last_h - first_h) / first_h * 100:+.0f}%'
-        dur = ''
-        if ob_ts and off_ts:
-            dur = mins_between(ob_ts, off_ts)
+        # 在榜时长：采样间隔 30 分钟，且每日只覆盖 16:00–23:00，
+        # 若用首末时间戳相减会把夜间未采样时段、乃至两段在榜之间的
+        # 空档（如 10-19 与 11-06 之间 15 天）都计进去。故改为
+        # 「观测在榜时长 = 采样点数 × 30」，对多段在榜话题等于各段之和。
+        dur = len(hs) * 30 if hs else ''
         rows1.append([
-            i, san(word), san(board), san(cat),
+            seq, san(word), san(board), san(cat),
             san(p[2]) if p else '', san(p[3]) if p else '',
             san(p[4]) if p else '', san(ob_ts), san(off_ts),
             dur if dur is not None else '',
             first_h if first_h is not None else '',
             peak_h if peak_h is not None else '',
             last_h if last_h is not None else '',
-            rate, len(hs), ncmt.get(tid, 0), f'R{i}',
+            rate, len(hs), ncmt.get(tid, 0), f'R{seq}',
         ])
 
     wb = Workbook()
@@ -204,7 +215,8 @@ def main():
     hdr2 = ['事件名', '榜单', '采样时刻', '采样序号', '距首次采样(分钟)', '热度值', '榜内排名', '区间']
     w2 = [26, 8, 19, 10, 18, 12, 10, 16]
     rows2 = []
-    t_idx = {tid: i for i, (tid, *_r) in enumerate(topics, 1)}
+    t_idx = {t[0]: (t[10] if t[10] is not None else k + 1)
+             for k, t in enumerate(topics)}
     for tid, word, board, *_rest in topics:
         hs = heat.get(tid) or []
         if not hs:

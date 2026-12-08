@@ -27,7 +27,8 @@ from openpyxl.utils import get_column_letter
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))   # scripts/fourdays/ -> 仓库根
 DB = os.path.join(ROOT, 'data', 'multi_boards.db')
 OUT = os.path.join(ROOT, 'dataset_boards', '六榜数据集')
 
@@ -54,8 +55,12 @@ def main():
     c = sqlite3.connect(DB)
 
     # ---------- 话题基础信息 ----------
-    topics = {r[0]: {'word': r[1], 'board': r[2], 'peak': r[3]}
-              for r in c.execute("""SELECT t.topic_id, t.word, b.name, t.peak_heat
+    # 序号与 事件表.xlsx 对齐：优先 topics.seq（无该列则回退 peak_heat 降序）
+    has_seq = any(r[1] == 'seq' for r in c.execute('PRAGMA table_info(topics)'))
+    seq_col = 't.seq' if has_seq else 'NULL'
+    topics = {r[0]: {'word': r[1], 'board': r[2], 'peak': r[3], 'seq': r[4]}
+              for r in c.execute(f"""SELECT t.topic_id, t.word, b.name, t.peak_heat,
+                                           {seq_col}
                                     FROM topics t JOIN boards b ON b.board_id=t.board_id""")}
 
     # ---------- 采样时刻清单 ----------
@@ -74,8 +79,10 @@ def main():
         if tid not in first_seen or ts < first_seen[tid]:
             first_seen[tid] = ts
 
-    order = sorted(series, key=lambda t: (topics.get(t, {}).get('peak') or 0),
-                   reverse=True)
+    order = sorted(
+        series,
+        key=lambda t: (topics.get(t, {}).get('seq') or 10 ** 9,
+                       -(topics.get(t, {}).get('peak') or 0)))
 
     wb = Workbook()
 
@@ -88,7 +95,7 @@ def main():
     for i, tid in enumerate(order, 1):
         info = topics.get(tid, {})
         row = series[tid]
-        row_data = [i, info.get('word', ''), info.get('board', ''),
+        row_data = [info.get('seq') or i, info.get('word', ''), info.get('board', ''),
                     info.get('peak') or '', len(row)]
         for ts in ticks:
             row_data.append(row.get(ts, ''))
@@ -112,7 +119,7 @@ def main():
                 hits[m] = best
                 n_match += 1
         info = topics.get(tid, {})
-        ws2.append([i, info.get('word', ''), info.get('board', ''),
+        ws2.append([info.get('seq') or i, info.get('word', ''), info.get('board', ''),
                     info.get('peak') or ''] + [hits.get(m, '') for m in REL_STEPS])
 
     # ---------- 样式 ----------

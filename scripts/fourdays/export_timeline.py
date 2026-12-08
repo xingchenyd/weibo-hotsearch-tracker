@@ -25,7 +25,8 @@ from openpyxl.utils import get_column_letter
 if hasattr(sys.stdout, 'reconfigure'):
     sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.abspath(__file__))))   # scripts/fourdays/ -> 仓库根
 DB = os.path.join(ROOT, 'data', 'multi_boards.db')
 OUT = os.path.join(ROOT, 'dataset_boards', '六榜数据集')
 
